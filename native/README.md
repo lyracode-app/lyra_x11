@@ -42,6 +42,8 @@ Guest Mesa clients use `GALLIUM_DRIVER=virpipe`, `LIBGL_ALWAYS_SOFTWARE=1` (the 
 
 VirGL requires the isolated Android GLES 3 probe to pass and rejects known software renderers. Guest application readback may remain, even when the native display shares an AHardwareBuffer with Android. Video decoding is independent of this graphics path.
 
+On Mali, including Vulkan ANGLE with a Mali renderer string, `patches/lyra-mali-readback.patch` leaves explicit multisampling available but stops advertising implicit MSAA. The latter handles a color attachment and packed depth/stencil differently, leading to `GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE` (0x8d56) and a failed Chromium WebGL CLEAR. For a single mapped 2D BGRA transfer, the patch combines channel conversion, optional vertical inversion and the destination write. Each rendering context can reuse up to 8 MiB of scratch space. Larger buffers are freed after each transfer. The original multi-iovec and layered transfer paths remain in use.
+
 `NativeMediaTest` checks the executable, EGL context, isolation after an invalid CLEAR and a worker killed by `SIGKILL`, acceptance of a new connection after the fault, and worker cleanup on listener shutdown. Phone GPU compatibility and performance require device testing.
 
 ## Additional rendering paths

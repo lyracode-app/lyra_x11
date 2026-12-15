@@ -149,6 +149,24 @@ object GuestMediaBootstrap {
               unset PULSE_SERVER PULSE_SINK PULSE_LATENCY_MSEC PIPEWIRE_RUNTIME_DIR PIPEWIRE_REMOTE PIPEWIRE_LATENCY
             fi
             ${graphics(media, options).prependIndent("            ")}
+            # Keep Chromium WebGL on virpipe but avoid a full GPU readback for
+            # every composited browser frame. Scope this to verified Mali sessions.
+            if [ "§{GALLIUM_DRIVER:-}" = virpipe ] && grep -qi 'Mali-' "§media/graphics.log" &&
+               [ "§(command -v chromium || true)" = /usr/bin/chromium ]; then
+              browser_dir="§state/chromium"
+              if mkdir -p "§browser_dir/bin" && cp "§LYRA_CHROMIUM_WEBGL" "§browser_dir/bin/chromium" &&
+                 chmod 700 "§browser_dir/bin/chromium"; then
+                printf 'case "§PATH" in %s/bin:*) ;; *) export PATH="%s/bin:§PATH" ;; esac\n' "§browser_dir" "§browser_dir" >"§state/browser.env"
+                # Debian's menu entry uses an absolute path, bypassing PATH.
+                desktop=/usr/share/applications/chromium.desktop
+                if [ -r "§desktop" ] && mkdir -p "§browser_dir/applications" &&
+                   sed "s|^Exec=/usr/bin/chromium |Exec=§browser_dir/bin/chromium |" "§desktop" >"§browser_dir/applications/chromium.desktop"; then
+                  printf 'case "§{XDG_DATA_DIRS:-}" in %s:*) ;; *) export XDG_DATA_DIRS="%s:§{XDG_DATA_DIRS:-/usr/local/share:/usr/share}" ;; esac\n' "§browser_dir" "§browser_dir" >>"§state/browser.env"
+                fi
+                . "§state/browser.env"
+                cat "§state/browser.env" >>"§state/graphics.env"
+              fi
+            fi
             {
               echo '# Lyra session exports; source only while this session is running.'
               printf 'export DISPLAY=%s\nexport XAUTHORITY=%s\n' "§DISPLAY" "§XAUTHORITY"

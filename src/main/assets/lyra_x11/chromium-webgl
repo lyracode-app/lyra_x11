@@ -1,10 +1,26 @@
 #!/bin/sh
 set -eu
 
-if [ "${GALLIUM_DRIVER:-}" != virpipe ] || [ ! -S "${VTEST_SOCKET_NAME:-}" ]; then
+browser=chromium
+if [ "${0##*/}" = chromium ]; then
+    # The session-local PATH entry must never recurse into itself. Respect
+    # callers that chose their own backend or left the VirGL session.
+    browser=/usr/bin/chromium
+    if [ "${GALLIUM_DRIVER:-}" != virpipe ] || [ ! -S "${VTEST_SOCKET_NAME:-}" ] ||
+       [ "${LYRA_CHROMIUM_AUTO:-1}" = 0 ]; then
+        exec "$browser" "$@"
+    fi
+    for arg do
+        case "$arg" in
+            --ozone-platform=x11) ;;
+            --use-gl=*|--use-angle=*|--ozone-platform=*|--disable-gpu|--enable-gpu-compositing|--disable-gpu-compositing)
+                exec "$browser" "$@" ;;
+        esac
+    done
+elif [ "${GALLIUM_DRIVER:-}" != virpipe ] || [ ! -S "${VTEST_SOCKET_NAME:-}" ]; then
     printf '%s\n' 'Start a Lyra VirGL session and load its environment before running this launcher.' >&2
     exit 1
 fi
 
-exec chromium --ozone-platform=x11 --use-gl=angle --use-angle=gles-egl \
+exec "$browser" --ozone-platform=x11 --use-gl=angle --use-angle=gles-egl \
     --disable-gpu-compositing "$@"

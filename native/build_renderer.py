@@ -566,6 +566,8 @@ def main():
     android_client_workers(virgl)
     gles_conditional_render(virgl)
     android_angle(virgl)
+    if 'lyra_readback' not in (virgl / 'src/vrend/vrend_renderer.c').read_text(encoding='utf-8'):
+        apply_source_patch(virgl, HERE / 'patches/lyra-mali-readback.patch')
     android_venus(virgl)
     egl_source = virgl / 'src/vrend/vrend_winsys_egl.c'
     if 'Reject desktop GL versions' not in egl_source.read_text(encoding='utf-8'):

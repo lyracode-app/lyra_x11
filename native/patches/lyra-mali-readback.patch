@@ -1,0 +1,127 @@
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -400,6 +400,7 @@
+    bool finishing : 1;
+    bool use_gles : 1;
+    bool lyra_angle_vulkan : 1;
++   bool lyra_mali : 1;
+    bool use_core_profile : 1;
+    bool use_external_blob : 1;
+    bool use_integer : 1;
+@@ -840,6 +841,8 @@
+ 
+ struct vrend_context {
+    char debug_name[64];
++   char *lyra_readback;
++   size_t lyra_readback_size;
+ 
+    struct list_head sub_ctxs;
+    struct list_head vrend_resources;
+@@ -7700,6 +7703,13 @@
+    init_features(gles ? 0 : gl_ver,
+                  gles ? gl_ver : 0);
+ 
++   /* The implicit MSAA path cannot multisample packed depth/stencil
++    * attachments. Mali then rejects Chromium's mixed-sample FBO at CLEAR.
++    * Let Mesa use explicit multisample storage and resolves instead. */
++   vrend_state.lyra_mali = gles && renderer && strstr(renderer, "Mali-");
++   if (vrend_state.lyra_mali)
++      clear_feature(feat_implicit_msaa);
++
+    if (!vrend_winsys_has_gl_colorspace())
+       clear_feature(feat_srgb_write_control) ;
+ 
+@@ -8015,6 +8025,7 @@
+    _mesa_hash_table_destroy(ctx->active_markers, destroy_active_markers_entry);
+ #endif
+ 
++   free(ctx->lyra_readback);
+    FREE(ctx);
+ 
+    if (!switch_0 && cur)
+@@ -9913,6 +9924,21 @@
+    if (vrend_state.use_gles && vrend_format_is_bgra(res->base.format))
+       need_temp = true;
+ 
++   /* vtest normally supplies one shared mapping. Convert directly into
++    * its rows instead of swizzling the entire scratch buffer in place
++    * and then making another full-frame copy. */
++   const bool bgra_rows = vrend_state.lyra_mali && num_iovs == 1 &&
++      vrend_format_is_bgra(fmt) && info->box->depth == 1 &&
++      info->box->width > 0 && info->box->height > 0;
++   const uint64_t dst_stride = info->stride ? info->stride :
++      (uint64_t)u_minify(res->base.width0, info->level) * 4;
++   if (bgra_rows) {
++      const uint64_t row_bytes = (uint64_t)info->box->width * 4;
++      const uint64_t span = (info->box->height - 1) * dst_stride + row_bytes;
++      if (dst_stride < row_bytes || info->offset > iov[0].iov_len ||
++          span > iov[0].iov_len - info->offset)
++         return EINVAL;
++   }
+    if (need_temp) {
+       send_size = util_format_get_nblocks(res->base.format, info->box->width, info->box->height);
+       send_size *= info->box->depth;
+@@ -9925,7 +9951,23 @@
+          return EINVAL;
+       }
+ 
+-      data = malloc(send_size);
++      if (bgra_rows && send_size != (uint64_t)info->box->width * info->box->height * 4)
++         return EINVAL;
++
++      /* Bound retained storage to one 1080p frame per rendering context.
++       * The generic allocation path still handles larger transfers. */
++      if (bgra_rows && send_size <= 8u * 1024 * 1024) {
++         if (ctx->lyra_readback_size < send_size) {
++            char *next = realloc(ctx->lyra_readback, send_size);
++            if (!next)
++               return ENOMEM;
++            ctx->lyra_readback = next;
++            ctx->lyra_readback_size = send_size;
++         }
++         data = ctx->lyra_readback;
++      } else {
++         data = malloc(send_size);
++      }
+       if (!data) {
+          virgl_error("Memory allocation failed for %"PRIu64"\n", send_size);
+          return ENOMEM;
+@@ -9984,7 +10026,21 @@
+     * on upload and need to do the same on readback.
+     * The notable exception is externally-stored (GBM/EGL) BGR* resources, for which BGR*
+     * byte-ordering is used instead to match external access patterns. */
+-   if (vrend_state.use_gles && vrend_format_is_bgra(res->base.format)) {
++   if (bgra_rows) {
++      const size_t width = info->box->width;
++      const size_t height = info->box->height;
++      for (size_t y = 0; y < height; y++) {
++         const size_t row = separate_invert ? height - 1 - y : y;
++         const char *restrict src = data + row * width * 4;
++         char *restrict dst = myptr + y * dst_stride;
++         for (size_t x = 0; x < width; x++, src += 4, dst += 4) {
++            dst[0] = src[2];
++            dst[1] = src[1];
++            dst[2] = src[0];
++            dst[3] = src[3];
++         }
++      }
++   } else if (vrend_state.use_gles && vrend_format_is_bgra(res->base.format)) {
+       VREND_DEBUG(dbg_bgra, ctx, "manually swizzling rgba->bgra on readback since gles+bgra\n");
+       vrend_swizzle_data_bgra(send_size, data);
+    }
+@@ -10005,12 +10061,13 @@
+    glPixelStorei(GL_PACK_SWAP_BYTES, 0);
+ #endif
+ 
+-   if (need_temp) {
++   if (need_temp && !bgra_rows) {
+       write_transfer_data(&res->base, iov, num_iovs, data,
+                           info->stride, info->box, info->level, info->offset,
+                           separate_invert);
++   }
++   if (need_temp && data != ctx->lyra_readback)
+       free(data);
+-   }
+ 
+    glBindFramebuffer(GL_FRAMEBUFFER, old_fbo);
+ 

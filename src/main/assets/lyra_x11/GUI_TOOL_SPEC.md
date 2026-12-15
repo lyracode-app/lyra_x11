@@ -114,7 +114,9 @@ Install VNC packages only when needed. Debian and Ubuntu use `tigervnc-standalon
 - Applications launched inside a validated session inherit the graphics variables. Run `environment_exports` for extra commands. Check Mesa support separately in each environment. If its Mesa lacks virpipe, report the error and select software until a maintained VirGL/vtest-enabled build is available.
 - This path accelerates compatible Linux OpenGL calls independently of the display backend. Native X11 shares an AHardwareBuffer and the VNC fallback uses RFB encoding and decoding. Guest virpipe may still read back pixels. The FPS setting is a cap and actual performance depends on the device and workload.
 
-To run Chromium WebGL through VirGL, use the launcher inside a validated VirGL session. It selects ANGLE's system EGL backend and keeps Chromium's compositor on the CPU. Chromium 156 was verified with Mesa 25.0.7 and a Mali host renderer.
+When the guest VirGL probe identifies Mali and Chromium resolves to `/usr/bin/chromium`, Lyra supplies a session-local `chromium` launcher and a desktop entry for Debian. The launcher keeps WebGL on ANGLE's system EGL backend and uses CPU composition to avoid a full VirGL readback for every 2D frame. No system files or sandbox settings are changed. Close existing Chromium processes before comparing settings. Run `LYRA_CHROMIUM_AUTO=0 chromium` or use the absolute binary path to bypass the launcher. Explicit GL, ANGLE and compositor selections take precedence.
+
+Use the explicit WebGL launcher in other validated VirGL sessions.
 
 ```sh
 sh "$LYRA_CHROMIUM_WEBGL" --user-data-dir="$(mktemp -d)"
